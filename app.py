@@ -1,14 +1,102 @@
-import streamlit as st
-import pandas as pd
+import os
 import joblib
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import streamlit as st
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
 
-saved = joblib.load('models/loan_model.pkl')
+@st.cache_resource
+def load_or_train_pipeline():
+    os.makedirs('data', exist_ok=True)
+    os.makedirs('models', exist_ok=True)
+
+    # 1. Generate & clean dataset if not present
+    if not os.path.exists('data/loan_applications.csv'):
+        np.random.seed(42)
+        n = 1000
+        income = np.random.randint(20000, 150000, n)
+        loan_amount = np.random.randint(50000, 1000000, n)
+        credit_score = np.random.randint(500, 850, n)
+        existing_loans = np.random.randint(0, 4, n)
+        emp_type = np.random.choice(['Salaried', 'Self-Employed'], n)
+
+        approved = np.where(
+            (credit_score >= 680) & (income * 12 >= loan_amount * 0.4) & (existing_loans <= 2),
+            1, 0
+        )
+        flip_indices = np.random.choice(n, size=int(0.05 * n), replace=False)
+        approved[flip_indices] = 1 - approved[flip_indices]
+
+        df = pd.DataFrame({
+            'Monthly_Income': income,
+            'Loan_Amount': loan_amount,
+            'Credit_Score': credit_score,
+            'Existing_Loans': existing_loans,
+            'Employment_Type': emp_type,
+            'Loan_Approved': approved
+        })
+        df.drop_duplicates(inplace=True)
+        df.to_csv('data/loan_applications.csv', index=False)
+    else:
+        df = pd.read_csv('data/loan_applications.csv')
+
+    # 2. Train & compare models
+    df_model = df.copy()
+    df_model['Emp_Code'] = df_model['Employment_Type'].map({'Salaried': 1, 'Self-Employed': 0})
+    X = df_model[['Monthly_Income', 'Loan_Amount', 'Credit_Score', 'Existing_Loans', 'Emp_Code']]
+    y = df_model['Loan_Approved']
+
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+
+    lr_model = LogisticRegression(max_iter=1000).fit(X_train, y_train)
+    lr_acc = round(accuracy_score(y_test, lr_model.predict(X_test)) * 100, 1)
+
+    dt_model = DecisionTreeClassifier(max_depth=5, random_state=42).fit(X_train, y_train)
+    dt_acc = round(accuracy_score(y_test, dt_model.predict(X_test)) * 100, 1)
+
+    rf_model = RandomForestClassifier(n_estimators=100, random_state=42).fit(X_train, y_train)
+    rf_acc = round(accuracy_score(y_test, rf_model.predict(X_test)) * 100, 1)
+
+    saved = {'model': rf_model, 'lr_acc': lr_acc, 'dt_acc': dt_acc, 'rf_acc': rf_acc}
+    joblib.dump(saved, 'models/loan_model.pkl')
+
+    # 3. Generate report charts if missing
+    if not os.path.exists('feature_importance.png'):
+        features = ['Monthly Income', 'Loan Amount', 'Credit Score', 'Existing Loans', 'Employment Type']
+        plt.figure(figsize=(7, 4))
+        plt.barh(features, rf_model.feature_importances_, color='#1b5e20')
+        plt.xlabel('Importance Score')
+        plt.title('Key Factors Influencing Loan Approval')
+        plt.tight_layout()
+        plt.savefig('feature_importance.png', dpi=150)
+        plt.close()
+
+    if not os.path.exists('model_comparison.png'):
+        algos = ['Logistic Regression', 'Decision Tree', 'Random Forest']
+        scores = [lr_acc, dt_acc, rf_acc]
+        plt.figure(figsize=(6, 4))
+        plt.bar(algos, scores, color=['#78909c', '#0288d1', '#2e7d32'])
+        plt.ylim(0, 105)
+        plt.ylabel('Accuracy (%)')
+        plt.title('Model Accuracy Comparison')
+        for i, v in enumerate(scores):
+            plt.text(i, v + 1.5, f"{v}%", ha='center', fontweight='bold')
+        plt.tight_layout()
+        plt.savefig('model_comparison.png', dpi=150)
+        plt.close()
+
+    return df, saved
+
+df, saved = load_or_train_pipeline()
 model = saved['model']
 lr_acc = saved['lr_acc']
 dt_acc = saved['dt_acc']
 rf_acc = saved['rf_acc']
-
-df = pd.read_csv('data/loan_applications.csv')
 
 st.set_page_config(page_title="Smart Loan Approval Predictor", layout="wide")
 st.title("Smart Loan Approval & Risk Prediction System")
@@ -51,8 +139,6 @@ with left:
 
 with right:
     st.subheader("Live Applicant Risk & Eligibility Chart")
-    
-    # Dynamic chart that updates immediately whenever you move any slider
     required_annual_income = loan_amt * 0.4
     actual_annual_income = income * 12
 
