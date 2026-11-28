@@ -143,7 +143,7 @@ st.markdown("""
     div.stButton > button:hover {
         transform: translateY(-1px);
         box-shadow: 0 10px 26px rgba(16, 185, 129, 0.45) !important;
-    }
+    }header[data-testid="stHeader"] {display: none !important;}
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
 </style>
